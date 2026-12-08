@@ -768,7 +768,7 @@ async function orderDetailView(orderId) {
          <a class="btn btn-p btn-sm" style="width:100%;white-space:normal;text-align:center" href="${waLink(o.buyer.phone, waText)}" target="_blank" rel="noopener">${label}</a>
          <button class="btn btn-g btn-sm" style="width:100%;margin-top:9px" data-action="copy" data-text="${esc(waText)}">Copiar mensagem</button>
          ${o.status === 'confirmed' && o.ticketLink ? (o.items.reduce((sum,item)=>sum+item.qty,0) <= 20
-           ? `<a class="btn btn-g btn-sm" style="width:100%;margin-top:9px" href="${esc('/api/public' + o.ticketLink + '/pdf/todos')}">Descarregar PDF para anexar</a>`
+           ? `<button type="button" class="btn btn-g btn-sm" style="width:100%;margin-top:9px" data-action="download-invite" data-tickets="${esc('/api/public' + o.ticketLink + '/dados/todos')}">Descarregar imagem para anexar</button>`
            : `<a class="btn btn-g btn-sm" style="width:100%;margin-top:9px" href="${esc(o.ticketLink)}">Abrir PDFs individuais</a>`) : ''}`}
         <p style="font-size:11.5px;color:#A9B6C7;margin-top:8px">Abrir o WhatsApp não confirma a entrega.</p></div>
       <div class="tcard"><h2><span class="mono">04</span> Histórico</h2><ul class="timeline">${log}</ul></div>
@@ -911,6 +911,7 @@ document.addEventListener('click', async event => {
   event.preventDefault();
 
   if (a === 'noop') return;
+  if (a === 'download-invite') { await downloadInvite(action); return; }
   if (a === 'copy') { copyText(action.dataset.text); return; }
   if (a === 'logout') {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => { });
@@ -1145,11 +1146,40 @@ async function inviteView(orderId, key) {
       <div class="invite-code"><span>INGRESSO ${n} · ${esc(group.name)}</span>
         <img src="${base}/qr/${n}" alt="Código QR do ingresso ${n}" width="148" height="148">
         <strong>${esc(orderId)}-${n}</strong><span>Apresenta à entrada</span>
-        <a href="${base}/pdf/${n}">Descarregar PDF</a>
+        <button type="button" data-action="download-invite" data-tickets="${base}/dados/${n}">Descarregar imagem</button>
       </div></article>`;
   })).join('');
   $('#app').innerHTML = `<main class="invite-wrap"><h1>Os teus convites</h1>
-    ${index > 1 && index <= 20 ? `<p><a href="${base}/pdf/todos">Descarregar todos os convites em PDF</a></p>` : ''}${cards}</main>`;
+    ${index > 1 && index <= 20 ? `<p><button type="button" data-action="download-invite" data-tickets="${base}/dados/todos">Descarregar todos os convites numa imagem</button></p>` : ''}${cards}</main>`;
+}
+
+async function downloadInvite(button) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'A preparar imagem…';
+  try {
+    const data = await api(button.dataset.tickets);
+    if (!Array.isArray(data.tickets) || !data.tickets.length) throw new Error('Não consegui obter os ingressos. Atualiza a página e tenta novamente.');
+    const { inviteImageBlob } = await import('/convites-imagem-v148.js');
+    const { blob } = await inviteImageBlob(data, location.origin);
+    const name = data.tickets.length > 1 ? `convites-${data.orderId}.png` : `ingresso-${data.orderId}-${data.tickets[0].index}.png`;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    const old = button.nextElementSibling;
+    if (old && old.dataset?.downloadPreview) { URL.revokeObjectURL(old.querySelector('img')?.src || ''); old.remove(); }
+    const box = document.createElement('div');
+    box.dataset.downloadPreview = '1';
+    box.className = 'dl-preview';
+    box.innerHTML = `<p>Imagem pronta. Se não descarregou, mantém premido e escolhe <b>Guardar imagem</b>.</p><img src="${url}" alt="Convite ${esc(data.orderId)}"><a href="${url}" download="${esc(name)}">Descarregar de novo</a>`;
+    button.after(box);
+    toast('Imagem do convite pronta.');
+  } catch (err) { toast(err.message || 'Não foi possível preparar a imagem.'); }
+  finally { button.disabled = false; button.textContent = label; }
 }
 
 async function scanInviteView(orderId, index, signature) {

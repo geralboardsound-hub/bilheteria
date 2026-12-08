@@ -443,3 +443,9 @@ body.public .pub{padding-bottom:132px}
 .invite-code{padding:12px;align-self:center;display:grid;justify-items:center;gap:4px;text-align:center;font-size:13px}
 .invite-code img{display:block;background:#fff}.invite-code strong{font-family:monospace;font-size:15px}
 @media(max-width:600px){.invite-card{grid-template-columns:minmax(0,1fr)}.invite-code{border-top:1px dashed #9c88ad}}
+
+/* Convites em imagem */
+.dl-preview{margin:10px 0 0;padding:10px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(0,0,0,.16);max-width:420px}
+.dl-preview p{margin:0 0 8px;font-size:13px;opacity:.85}
+.dl-preview img{display:block;width:100%;height:auto;border-radius:8px}
+.dl-preview a{display:inline-block;margin-top:8px;font-size:13px}

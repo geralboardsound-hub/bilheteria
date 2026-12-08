@@ -1,7 +1,6 @@
 /* API da bilheteira: público (vendas e reserva) e equipa (autenticada). */
 
 import qrcode from 'qrcode-generator';
-import { invitePDF } from './invite-pdf.js';
 import { id, newToken, sha256hex, slugify, num, json, capacityOf, occupancy, expireOrders, orderWithItems, orderIsRunning, rateLimit } from './db.js';
 import { hashPassword, verifyPassword, createSession, currentUser, destroySession, sessionCookie, clearCookie, sameOrigin, clientIp, parseCookies, SESSION_COOKIE } from './auth.js';
 
@@ -10,8 +9,8 @@ async function inviteKey(order) {
     { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
-async function inviteSignature(order, scope) {
-  const signature = await crypto.subtle.sign('HMAC', await inviteKey(order), new TextEncoder().encode(scope));
+async function inviteSignature(order, scope, key) {
+  const signature = await crypto.subtle.sign('HMAC', key || await inviteKey(order), new TextEncoder().encode(scope));
   return Array.from(new Uint8Array(signature), b => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -24,7 +23,7 @@ const INVITE_SCOPE = 'boardsound:convites:v1';
 const invitePath = async order => `/convites/${order.id}/${await inviteSignature(order, INVITE_SCOPE)}`;
 
 const INVITE_HELD_MESSAGE = 'Convites suspensos temporariamente. Contacta a organização para esclarecer a situação.';
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.4.8';
 let inviteReviewReady = false;
 
 async function ensureInviteReview(env) {
@@ -101,19 +100,13 @@ async function publicInvites(env, request, match) {
     const end = pdfIndex === 'todos' ? total : index;
     if (!locateInvite(order.items, index)) return notFound();
     if (end - index + 1 > 20) return json({ error: 'pdf_size', message: 'Nesta compra, descarrega o PDF de cada ingresso separadamente.' }, 400);
-    let art;
-    if (event.slug === 'concerto-do-calvario-ao-trono') {
-      const image = await env.ASSETS.fetch(new Request(new URL('/arte-convite-calvario-pdf.jpg', request.url)));
-      if (!image.ok || !image.headers.get('content-type')?.startsWith('image/jpeg')) throw new Error('Arte PDF indisponível.');
-      art = await image.arrayBuffer();
-    }
     const tickets = [];
-    for (let i = index; i <= end; i++) tickets.push({ index:i, lot:locateInvite(order.items,i).name, qr:await makeInviteQr(order,i,request.url) });
-    const pdf = await invitePDF(event, orderId, tickets, art);
-    return new Response(pdf, { headers: {
-      'content-type': 'application/pdf', 'cache-control': 'private, no-store',
-      'content-disposition': `attachment; filename="boardsound-${orderId}-${pdfIndex}.pdf"`, 'x-content-type-options': 'nosniff'
-    } });
+    const key = await inviteKey(order);
+    for (let i = index; i <= end; i++) {
+      const sig = await inviteSignature(order, `${INVITE_SCOPE}:scan:${i}`, key);
+      tickets.push({ index:i, lot:locateInvite(order.items,i).name, scanPath:`/equipa/convites/${orderId}/${i}/${sig}` });
+    }
+    return json({ event, orderId, tickets });
   }
   return json({ event, orderId, groups: order.items.map(({ name, qty }) => ({ name, qty })) });
 }
@@ -914,7 +907,7 @@ export async function api(request, env) {
   const clientRes = path.match(/^\/api\/public\/reservations\/([\w-]+)$/);
   if (clientRes && method === 'GET') return getClientReservation(env, clientRes[1]);
 
-  const invite = path.match(/^\/api\/public\/convites\/([\w-]+)\/([a-f0-9]{64})(?:\/qr\/([1-9][0-9]{0,8})|\/pdf\/(todos|[1-9][0-9]{0,8}))?$/);
+  const invite = path.match(/^\/api\/public\/convites\/([\w-]+)\/([a-f0-9]{64})(?:\/qr\/([1-9][0-9]{0,8})|\/(?:dados|pdf)\/(todos|[1-9][0-9]{0,8}))?$/);
   if (invite && method === 'GET') return publicInvites(env, request, invite);
 
   /* ---- autenticação ---- */
