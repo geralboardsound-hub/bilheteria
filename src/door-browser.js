@@ -3,6 +3,7 @@ import jsQR from 'jsqr';
 const el = id => document.getElementById(id);
 const auth = location.hash.slice(1).match(/^([\w-]{1,100})\.([\w-]{43})$/);
 const video = el('camera');
+const dialog = el('scanDialog');
 let stream, timer, cameraCycle = 0, scanBusy = false, actionBusy = false;
 let page = '', next = '', history = [], requestId = 0, active = !!auth;
 const localTime = new Intl.DateTimeFormat('pt-AO', { timeZone:'Africa/Luanda', hour:'2-digit', minute:'2-digit' });
@@ -21,6 +22,7 @@ function stopCamera() {
   video.srcObject = null;
   video.hidden = el('stop').hidden = true;
   el('start').disabled = false;
+  if (dialog.open) dialog.close();
 }
 
 function lock(text) {
@@ -67,7 +69,7 @@ function renderOrders(data, mode) {
       const n = ++index;
       const entry = order.entries[n], exit = order.exits[n];
       if ((mode === 'entered' && !entry) || (mode === 'waiting' && entry)) continue;
-      const label = exit ? `Saiu às ${friendlyTime(exit)}` : entry ? `Entrou às ${friendlyTime(entry)}` : order.held ? 'Suspenso' : 'Por validar';
+      const label = exit ? `Saiu às ${friendlyTime(exit)}` : entry ? `Autorizado às ${friendlyTime(entry)}` : order.held ? 'Suspenso' : order.reopened?.[n] ? 'Reactivado · por validar' : 'Por validar';
       const row = text('li','');
       row.append(text('span',`#${n} · ${item.name} — ${label}`));
       if (!exit && (entry || !order.held)) {
@@ -86,6 +88,24 @@ function renderOrders(data, mode) {
           finally { actionBusy = false; btn.disabled = false; }
         };
         row.append(btn);
+      }
+      if (entry && !order.held) {
+        const reopen = text('button','Reactivar ingresso','secondary');
+        reopen.type = 'button';
+        reopen.onclick = async () => {
+          if (!active || actionBusy || scanBusy) return;
+          const reason = prompt(`Reactivar o ingresso #${n} de ${order.name}? O QR poderá voltar a ser usado.${exit ? '' : ' A entrada actual deixa de contar na sala.'} Indica o motivo:`, '');
+          if (reason === null) return;
+          if (reason.trim().length < 3 || reason.trim().length > 180) { el('listStatus').textContent = 'Indica um motivo entre 3 e 180 caracteres.'; return; }
+          actionBusy = true; reopen.disabled = true;
+          try {
+            const saved = await api('reopen',{orderId:order.id,index:n,enteredAt:entry,reason});
+            el('listStatus').textContent = `Ingresso reactivado · ${saved.reference}. Já pode ser validado novamente.`;
+            await refresh(false,true);
+          } catch (error) { el('listStatus').textContent = error.message; }
+          finally { reopen.disabled = false; actionBusy = false; }
+        };
+        row.append(reopen);
       }
       list.append(row);
     }
@@ -123,25 +143,33 @@ async function refresh(reset = false, keepStatus = false) {
 
 const canvas = document.createElement('canvas');
 const context = canvas.getContext('2d', { willReadFrequently:true });
-let lastCode = '', lastAt = 0;
+let lastCode = '', emptyFrames = 0;
+function showScan(title, detail, kind) {
+  el('scanTitle').textContent = title;
+  el('scanDetail').textContent = detail;
+  dialog.dataset.kind = kind;
+  dialog.showModal();
+}
 
 async function frame(cycle) {
   if (cycle !== cameraCycle || !stream || !active) return;
   try {
-    if (!scanBusy && !actionBusy && context && video.readyState >= 2 && video.videoWidth) {
+    if (!dialog.open && !scanBusy && !actionBusy && context && video.readyState >= 2 && video.videoWidth) {
       const ratio = Math.min(1,720 / Math.max(video.videoWidth,video.videoHeight));
       const w = Math.max(1,Math.round(video.videoWidth * ratio));
       const h = Math.max(1,Math.round(video.videoHeight * ratio));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       context.drawImage(video,0,0,w,h);
       const qr = jsQR(context.getImageData(0,0,w,h).data,w,h,{ inversionAttempts:'dontInvert' });
-      if (qr && (qr.data !== lastCode || Date.now() - lastAt > 3500)) {
-        lastCode = qr.data; lastAt = Date.now(); scanBusy = true;
+      if (qr) emptyFrames = 0;
+      else if (++emptyFrames >= 3) lastCode = '';
+      if (qr && qr.data !== lastCode) {
+        lastCode = qr.data; scanBusy = true;
         try {
           const saved = await api('scan',{ code:qr.data });
-          message(`Entrada autorizada · ${saved.name} · ${saved.reference}`, 'ok');
+          if (cycle === cameraCycle) showScan('Ingresso válido · entrada autorizada',`${saved.name} · ${saved.reference}`,'ok');
           await refresh();
-        } catch (error) { message(error.message,'error'); }
+        } catch (error) { if (active && cycle === cameraCycle) showScan('Entrada não autorizada',error.message,'error'); }
         finally { scanBusy = false; }
       }
     }
@@ -171,10 +199,13 @@ el('start').onclick = async () => {
   }
 };
 el('stop').onclick = stopCamera;
+el('continueScan').onclick = () => { emptyFrames = 0; dialog.close(); message('Aponta a câmara para o próximo QR.'); };
+el('closeScan').onclick = stopCamera;
+dialog.addEventListener('cancel', event => { event.preventDefault(); stopCamera(); });
 window.addEventListener('pagehide',stopCamera);
 window.addEventListener('hashchange',() => location.reload());
 document.addEventListener('visibilitychange',() => { if (document.hidden) stopCamera(); else refresh(); });
-el('search').onsubmit = event => { event.preventDefault(); refresh(true); };
+el('search').onsubmit = event => { event.preventDefault(); if (el('query').value.trim()) el('mode').value = 'all'; refresh(true); };
 el('mode').onchange = () => refresh(true);
 el('more').onclick = () => { if (next) { history.push(page); page = next; next = ''; refresh(); } };
 el('prev').onclick = () => { if (history.length) { page = history.pop(); refresh(); } };

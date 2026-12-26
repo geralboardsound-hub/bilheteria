@@ -14,6 +14,10 @@ function ensureDoor(env) {
       env.DB.prepare(`CREATE TABLE IF NOT EXISTS door_entries (
         order_id TEXT NOT NULL REFERENCES orders(id), ticket_index INTEGER NOT NULL CHECK(ticket_index > 0),
         entered_at INTEGER NOT NULL, exited_at INTEGER, PRIMARY KEY(order_id,ticket_index))`),
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS door_reopened (
+        id INTEGER PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), ticket_index INTEGER NOT NULL,
+        entered_at INTEGER NOT NULL, exited_at INTEGER, reopened_at INTEGER NOT NULL, reason TEXT NOT NULL)`),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_door_reopened_ticket ON door_reopened(order_id,ticket_index,id DESC)'),
       env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_door_orders ON orders(event_id,status,id)')
     ]).catch(error => { ready.delete(env.DB); throw error; });
     ready.set(env.DB, pending);
@@ -65,7 +69,9 @@ async function listDoor(env, event, body) {
       (SELECT json_group_array(json_object('name',i.name,'qty',i.qty)) FROM
         (SELECT name,qty FROM order_items WHERE order_id=o.id ORDER BY id) i) AS items,
       (SELECT json_group_object(ticket_index,entered_at) FROM door_entries WHERE order_id=o.id) AS entries,
-      (SELECT json_group_object(ticket_index,exited_at) FROM door_entries WHERE order_id=o.id AND exited_at IS NOT NULL) AS exits
+      (SELECT json_group_object(ticket_index,exited_at) FROM door_entries WHERE order_id=o.id AND exited_at IS NOT NULL) AS exits,
+      (SELECT json_group_object(ticket_index,reopened_at) FROM
+        (SELECT ticket_index,MAX(reopened_at) AS reopened_at FROM door_reopened WHERE order_id=o.id GROUP BY ticket_index)) AS reopened
       FROM orders o WHERE o.event_id=?1 AND o.status='confirmed' AND o.id>?2
       AND (?3='' OR instr(${foldedName},?3)>0 OR (?4<>'' AND instr(o.buyer_phone,?4)>0))
       AND (?5='all' OR (?5='entered' AND EXISTS (SELECT 1 FROM door_entries WHERE order_id=o.id))
@@ -75,7 +81,7 @@ async function listDoor(env, event, body) {
   ]);
   const rows = list.results || [];
   const stat = counts.results?.[0] || {};
-  const orders = rows.slice(0,PAGE).map(row => ({ ...row, items:JSON.parse(row.items), entries:JSON.parse(row.entries), exits:JSON.parse(row.exits) }));
+  const orders = rows.slice(0,PAGE).map(row => ({ ...row, items:JSON.parse(row.items), entries:JSON.parse(row.entries), exits:JSON.parse(row.exits), reopened:JSON.parse(row.reopened) }));
   return json({ event:event.name, total:stat.total || 0, entered:stat.entered || 0, inside:stat.inside || 0,
     orders, next:rows.length > PAGE ? orders.at(-1).id : '' });
 }
@@ -113,6 +119,22 @@ export async function doorRequest(request, env, eventId, action, helpers) {
   if (!order || (signature && (!order.token_hash || !await helpers.verify(order,index,signature))))
     return json({ message:'Convite inválido ou não confirmado para este evento.' },404);
   const now = Date.now();
+  if (action === 'reopen') {
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!Number.isSafeInteger(body.enteredAt) || reason.length < 3 || reason.length > 180)
+      return json({ message:'Indica um motivo entre 3 e 180 caracteres para reactivar.' },400);
+    const [saved, cleared] = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO door_reopened(order_id,ticket_index,entered_at,exited_at,reopened_at,reason)
+        SELECT d.order_id,d.ticket_index,d.entered_at,d.exited_at,?4,?5 FROM door_entries d JOIN orders o ON o.id=d.order_id
+        WHERE d.order_id=?1 AND d.ticket_index=?2 AND d.entered_at=?3 AND o.event_id=?6 AND o.status='confirmed' AND ${held}=0
+        AND EXISTS (SELECT 1 FROM door_access WHERE event_id=?6 AND token_hash=?7 AND expires_at>?4)`)
+        .bind(orderId,index,body.enteredAt,now,reason,eventId,tokenHash),
+      env.DB.prepare('DELETE FROM door_entries WHERE order_id=?1 AND ticket_index=?2 AND entered_at=?3 AND changes()>0')
+        .bind(orderId,index,body.enteredAt)
+    ]);
+    if (!saved.meta?.changes || !cleared.meta?.changes) return json({ message:'Não foi possível reactivar. O ingresso pode ter mudado de estado, estar suspenso ou o link já não estar activo. Actualiza a lista.' },409);
+    return json({ reference:`${orderId}-${index}`, name:order.buyer_name });
+  }
   if (action === 'exit') {
     const result = await env.DB.prepare(`UPDATE door_entries SET exited_at=?3
       WHERE order_id=?1 AND ticket_index=?2 AND exited_at IS NULL

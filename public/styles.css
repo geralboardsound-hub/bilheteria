@@ -451,3 +451,12 @@ body.public .pub{padding-bottom:132px}
 .dl-preview figure{margin:0 0 12px}
 .dl-preview figcaption{font-size:12px;font-weight:650;margin:6px 0 4px}
 .dl-preview a{display:inline-block;margin-top:8px;font-size:13px}
+.pub.pub-calvario{--paper:#f7effb;--ink:#251239;--hair:#d7c1e5;background:#f7effb;color:#251239}
+.pub-calvario .pub-top,.pub-calvario .pub-bar{background:#26123d;color:#fff2ff;border-color:#58366c}
+.pub-calvario .pub-media{background:radial-gradient(ellipse at top,#6a3c83,#231132 72%);border-color:#59376c}
+.pub-calvario .pub-media img{object-fit:contain;max-height:none}
+.pub-calvario .pub-body{background:linear-gradient(160deg,#f2e2fa,#fcf8ff 64%)}
+.pub-calvario .event-title{color:#431c62}
+.concert-hours{display:grid;gap:3px;margin:16px 0;padding:12px 14px;border-radius:8px;border:1px solid #d6b686;background:#32194d;color:#fff4ff;font-size:14px}
+.concert-hours b{color:#f8ce82;text-transform:uppercase;letter-spacing:.09em;font-size:11px}.concert-hours small{color:#ead8f1}
+@media(min-width:820px){body.public .pub-calvario .pub-media img{height:auto;max-height:88vh}}

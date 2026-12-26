@@ -24,7 +24,7 @@ const INVITE_SCOPE = 'boardsound:convites:v1';
 const invitePath = async order => `/convites/${order.id}/${await inviteSignature(order, INVITE_SCOPE)}`;
 
 const INVITE_HELD_MESSAGE = 'Convites suspensos temporariamente. Contacta a organização para esclarecer a situação.';
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 let inviteReviewReady = false;
 
 async function ensureInviteReview(env) {
@@ -898,7 +898,7 @@ export async function api(request, env) {
     return json({ error: 'csrf' }, 403);
   }
 
-  const door = path.match(/^\/api\/portaria\/([\w-]{1,100})\/(list|scan|check-in|exit)$/);
+  const door = path.match(/^\/api\/portaria\/([\w-]{1,100})\/(list|scan|check-in|exit|reopen)$/);
   if (door && method === 'POST') return doorRequest(request, env, door[1], door[2], {
     ensureReview: ensureInviteReview,
     verify: (order, index, sig) => validInviteSignature(order, `${INVITE_SCOPE}:scan:${index}`, sig)

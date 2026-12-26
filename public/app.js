@@ -270,8 +270,10 @@ function previewEvent(d) {
 const PUBLIC_DEFAULT_POSTER = '/cartaz-padrao.jpg';
 
 function coverHTML(ev, preview) {
-  // A página pública usa o cartaz estático enquanto o envio de imagens é testado.
-  if (!preview) return `<img src="${PUBLIC_DEFAULT_POSTER}" alt="Cartaz de ${esc(ev.name)}">`;
+  if (!preview) {
+    const flyer = /^\/api\/public\/assets\/[\w-]+$/.test(ev.flyer || '') ? ev.flyer : PUBLIC_DEFAULT_POSTER;
+    return `<img src="${esc(flyer)}" alt="Cartaz de ${esc(ev.name)}" data-public-flyer>`;
+  }
   if (!ev.flyer) {
     return `<div class="type-cover"><div class="tk">Boardsound · Bilheteira</div>
       <div class="big">${esc(ev.name || 'Nome do evento')}</div>
@@ -282,6 +284,7 @@ function coverHTML(ev, preview) {
 
 function pubHTML(ev, preview) {
   const d = evDate(ev);
+  const concert = ev.slug === 'concerto-do-calvario-ao-trono';
   const lots = (ev.lots || []).map(l => {
     const left = preview ? l.qty : (l.available ?? l.qty);
     const q = cart.get(l.id) || 0;
@@ -298,7 +301,7 @@ function pubHTML(ev, preview) {
   const total = preview ? 0 : (ev.lots || []).reduce((s, l) => s + l.price * (cart.get(l.id) || 0), 0);
   const count = preview ? 0 : Array.from(cart.values()).reduce((a, b) => a + b, 0);
 
-  return `<div class="pub" style="--accent:${ev.accent}">
+  return `<div class="pub${concert ? ' pub-calvario' : ''}" style="--accent:${concert ? '#F8CE82' : (/^#[0-9a-f]{6}$/i.test(ev.accent) ? ev.accent : '#FFC400')}">
     <div class="pub-top"><span class="brand"><i class="dot"></i>Boardsound</span><span>Bilheteira digital</span></div>
     <div class="pub-shell">
       <div class="pub-media">${coverHTML(ev, preview)}${d ? `<div class="datebox"><span class="d">${dayNum(d)}</span><span class="m">${monthShort(d)}<br>${esc(ev.time || '')}</span></div>` : ''}</div>
@@ -306,9 +309,10 @@ function pubHTML(ev, preview) {
         <div class="kicker"><span>${d ? esc(ev.city || 'Luanda') : 'Data por anunciar'}</span><span>·</span><span>Ingressos digitais</span></div>
         <h1 class="event-title">${esc(ev.name || 'Nome do evento')}</h1>
         ${ev.headline ? `<p class="headline">${esc(ev.headline)}</p>` : ''}
+        ${concert ? `<div class="concert-hours"><b>Horário oficial</b><span>${esc(ev.note || 'Portas abrem às 15h00')} · Concerto às ${esc(ev.time)}</span><small>Em caso de diferença, segue o horário desta página, não o do cartaz.</small></div>` : ''}
         <div class="meta">
           <div class="r"><b>Data</b><span>${d ? fullDate(d) : 'Por anunciar'}</span></div>
-          <div class="r"><b>Hora</b><span>${esc(ev.time || '—')}${ev.note ? ' · ' + esc(ev.note) : ''}</span></div>
+          ${concert ? '' : `<div class="r"><b>Hora</b><span>${esc(ev.time || '—')}${ev.note ? ' · ' + esc(ev.note) : ''}</span></div>`}
           <div class="r"><b>Local</b><span>${esc(ev.venue || 'Por anunciar')}${ev.city ? ', ' + esc(ev.city) : ''}</span></div>
         </div>
         ${ev.showCountdown && d ? `<div class="countdown"><span>A decorrer em</span><span class="cells"><span class="cell">${Math.max(0, Math.ceil((d - Date.now()) / 86400000))}d</span></span></div>` : ''}
@@ -913,6 +917,11 @@ setInterval(() => {
 }, 1000);
 
 /* ---------- ações globais ---------- */
+document.addEventListener('error', event => {
+  const img = event.target;
+  if (img instanceof HTMLImageElement && img.hasAttribute('data-public-flyer') && img.getAttribute('src') !== PUBLIC_DEFAULT_POSTER) img.src = PUBLIC_DEFAULT_POSTER;
+}, true);
+
 document.addEventListener('click', async event => {
   const nav = event.target.closest('[data-nav]');
   const action = event.target.closest('[data-action]');

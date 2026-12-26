@@ -6,8 +6,8 @@
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
   <title>Portaria · Boardsound</title>
-  <link rel="stylesheet" href="/portaria-v150.css">
-  <script src="/portaria-v150.js" type="module"></script>
+  <link rel="stylesheet" href="/portaria-v150.css?v=1.5.2">
+  <script src="/portaria-v152.js" type="module"></script>
 </head>
 <body>
 <main>
@@ -39,5 +39,10 @@
     </section>
   </div>
 </main>
+<dialog id="scanDialog" aria-labelledby="scanTitle" aria-describedby="scanDetail">
+  <h2 id="scanTitle"></h2><p id="scanDetail"></p>
+  <div class="actions"><button type="button" id="continueScan" autofocus>Continuar a escanear</button>
+    <button type="button" id="closeScan" class="secondary">Fechar câmara</button></div>
+</dialog>
 </body>
 </html>
