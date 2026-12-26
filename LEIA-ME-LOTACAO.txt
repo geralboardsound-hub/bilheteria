@@ -1,0 +1,19 @@
+BOARDSOUND · ACTUALIZAÇÃO 1.5.1
+
+1. Extrai o ZIP e carrega os ficheiros nas mesmas pastas na raiz do
+   repositório bilheteria. Esta actualização não inclui wrangler.toml.
+2. Depois da publicação, abre Eventos → Concerto do Calvário ao Trono
+   → Lotação e vendas. Confirma 250 lugares e 110 físicos vendidos.
+   A atualização regista os 110 apenas se ainda não houver um total
+   registado para este evento. A lotação já configurada é preservada.
+3. Para actualizar os físicos, informa o total acumulado vendido.
+
+Vendidos = físicos registados + ingressos digitais confirmados.
+Ocupados = vendidos + ingressos em reservas activas + VIP.
+Lugares livres = lotação geral menos lugares ocupados (mínimo zero).
+Os lotes digitais limitam o que pode ser vendido online. Não são
+somados à lotação do recinto e não descontam os físicos uma segunda vez.
+
+A receita mostrada é a dos digitais confirmados. O montante recebido
+pelos físicos não é inferido. Os físicos registados são uma contagem
+de vendas, não ingressos digitais para ler por QR na portaria.

@@ -2,7 +2,7 @@
 
 import qrcode from 'qrcode-generator';
 import { manageDoor, doorRequest } from './door.js';
-import { id, newToken, sha256hex, slugify, num, json, capacityOf, occupancy, expireOrders, orderWithItems, orderIsRunning, rateLimit } from './db.js';
+import { id, newToken, sha256hex, slugify, num, json, occupancy, ensureSalesChannels, digitalOccupiedSql, vipSql, physicalSql, remainingSql, expireOrders, orderWithItems, orderIsRunning, rateLimit } from './db.js';
 import { hashPassword, verifyPassword, createSession, currentUser, destroySession, sessionCookie, clearCookie, sameOrigin, clientIp, parseCookies, SESSION_COOKIE } from './auth.js';
 
 async function inviteKey(order) {
@@ -24,7 +24,7 @@ const INVITE_SCOPE = 'boardsound:convites:v1';
 const invitePath = async order => `/convites/${order.id}/${await inviteSignature(order, INVITE_SCOPE)}`;
 
 const INVITE_HELD_MESSAGE = 'Convites suspensos temporariamente. Contacta a organização para esclarecer a situação.';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 let inviteReviewReady = false;
 
 async function ensureInviteReview(env) {
@@ -162,7 +162,7 @@ function publicEvent(ev, lots, sold, occ) {
     showNote: !!ev.show_note,
     capacity: occ.limit,
     free: occ.free,
-    lots: lots.map(l => ({ id: l.id, name: l.name, price: num(l.price), qty: num(l.qty), available: Math.max(0, num(l.qty) - (sold[l.id] || 0)) }))
+    lots: lots.map(l => ({ id: l.id, name: l.name, price: num(l.price), qty: num(l.qty), available: Math.min(occ.free, Math.max(0, num(l.qty) - (sold[l.id] || 0))) }))
   };
 }
 
@@ -257,11 +257,16 @@ async function createReservation(request, env) {
   if (!ev) return json({ error: 'not_found' }, 404);
 
   const [lots, sold] = await Promise.all([lotsFor(env, ev.id), soldPerLot(env, ev.id)]);
-  const chosen = [];
+  const quantities = new Map();
   for (const raw of items) {
-    const lot = lots.find(l => l.id === raw.id);
-    const qty = Math.floor(num(raw.qty));
-    if (!lot || qty < 1) continue;
+    const qty = Number(raw?.qty);
+    if (!Number.isSafeInteger(qty) || qty < 1) continue;
+    quantities.set(raw.id, (quantities.get(raw.id) || 0) + qty);
+  }
+  const chosen = [];
+  for (const lot of lots) {
+    const qty = quantities.get(lot.id) || 0;
+    if (!qty) continue;
     if (qty > lot.qty - (sold[lot.id] || 0)) {
       return json({ error: 'sold_out', message: `Já não há lugares suficientes em ${lot.name}.` }, 409);
     }
@@ -297,15 +302,7 @@ async function createReservation(request, env) {
   const evParam = `?${params.indexOf(ev.id) + 1}`;
   const nowParam = `?${params.indexOf(now) + 1}`;
 
-  const capacityExpr = `(
-      (SELECT CASE WHEN venue_capacity > 0 THEN venue_capacity
-                   ELSE (SELECT COALESCE(SUM(qty),0) FROM lots WHERE event_id = ${evParam}) END
-       FROM events WHERE id = ${evParam})
-    - (SELECT COALESCE(SUM(oi.qty),0) FROM order_items oi JOIN orders o ON o.id = oi.order_id
-       WHERE o.event_id = ${evParam} AND o.status IN ('pending','review','confirmed')
-         AND (o.status = 'confirmed' OR o.deadline > ${nowParam}))
-    - (SELECT COUNT(*) FROM credentials WHERE event_id = ${evParam})
-  )`;
+  const capacityExpr = remainingSql(evParam, nowParam);
 
   const clauses = [`${capacityExpr} >= ${push(totalQty)}`];
   for (const c of chosen) {
@@ -328,32 +325,24 @@ async function createReservation(request, env) {
      WHERE ${guard}`
   ).bind(...params);
 
-  /* A inserção do pedido corre sozinha: a guarda de capacidade devolve 0 linhas
-     quando não há lugar, e só depois de a confirmar é que gravamos itens e histórico
-     (o batch inteiro falharia com FOREIGN KEY se o pedido não tivesse entrado). */
-  const ins = await insertOrder.run();
-  if (!(ins?.meta?.changes ?? 0)) {
-    return json({ error: 'sold_out', message: 'Os lugares esgotaram enquanto reservavas. Escolhe outra quantidade.' }, 409);
-  }
-
-  const statements = [];
+  /* Um único batch transaccional: uma reserva nova nunca fica sem itens
+     entre a verificação da lotação e a próxima operação de venda. */
+  const statements = [insertOrder];
   for (const c of chosen) {
     statements.push(env.DB.prepare(
-      `INSERT INTO order_items (order_id, lot_id, name, price, qty) VALUES (?1, ?2, ?3, ?4, ?5)`
+      `INSERT INTO order_items (order_id, lot_id, name, price, qty) SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM orders WHERE id=?1)`
     ).bind(orderId, c.lot.id, c.lot.name, num(c.lot.price), c.qty));
   }
   statements.push(env.DB.prepare(
-    `INSERT INTO order_log (order_id, ts, text) VALUES (?1, ?2, ?3)`
+    `INSERT INTO order_log (order_id, ts, text) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM orders WHERE id=?1)`
   ).bind(orderId, now, `Reserva criada com ${totalQty} ingresso(s). Prazo de ${hours} horas iniciado.`));
   statements.push(env.DB.prepare(
-    `INSERT INTO order_log (order_id, ts, text) VALUES (?1, ?2, ?3)`
+    `INSERT INTO order_log (order_id, ts, text) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM orders WHERE id=?1)`
   ).bind(orderId, now, `Instruções de pagamento preparadas para ${ev.proof_whatsapp || ev.support_whatsapp || 'o WhatsApp da organização'}.`));
 
-  try {
-    await env.DB.batch(statements);
-  } catch (err) {
-    await env.DB.prepare(`DELETE FROM orders WHERE id = ?1`).bind(orderId).run();
-    throw err;
+  const [ins] = await env.DB.batch(statements);
+  if (!(ins?.meta?.changes ?? 0)) {
+    return json({ error: 'sold_out', message: 'Já não há lugares suficientes na lotação geral ou no lote digital. Escolhe outra quantidade.' }, 409);
   }
 
   const order = await env.DB.prepare(`SELECT * FROM orders WHERE id = ?1`).bind(orderId).first();
@@ -657,12 +646,19 @@ async function setCapacity(request, env, eventId) {
   if (!ev) return json({ error: 'not_found' }, 404);
   let body;
   try { body = await request.json(); } catch { return json({ error: 'bad_json' }, 400); }
-  const value = Math.floor(num(body.venueCapacity));
-  if (!Number.isSafeInteger(value) || value < 1) return json({ error: 'capacity', message: 'Indica uma capacidade inteira superior a zero.' }, 400);
-  const occ = await occupancy(env, eventId);
-  if (value < occ.total) return json({ error: 'capacity_below', message: 'A capacidade não pode ser inferior à ocupação atual.', occupancy: occ }, 409);
-  await env.DB.prepare(`UPDATE events SET venue_capacity = ?2, updated_at = ?3 WHERE id = ?1`)
-    .bind(eventId, value, Date.now()).run();
+  const value = Number(body?.venueCapacity);
+  const physical = Object.hasOwn(body || {}, 'physicalSold') ? Number(body.physicalSold) : null;
+  if (!Number.isSafeInteger(value) || value < 1 || String(body?.venueCapacity ?? '').trim() === '') return json({ error: 'capacity', message: 'Indica uma lotação inteira superior a zero.' }, 400);
+  if (physical !== null && (!Number.isSafeInteger(physical) || physical < 0 || String(body.physicalSold ?? '').trim() === '')) return json({ message:'Indica um número inteiro de ingressos físicos vendidos (zero ou mais).' }, 400);
+  const update = env.DB.prepare(`UPDATE events SET venue_capacity=?2,updated_at=?3 WHERE id=?1
+    AND ?2 >= ${digitalOccupiedSql('?1','?3')} + ${vipSql('?1')} + COALESCE(?4,${physicalSql('?1')})`)
+    .bind(eventId, value, Date.now(), physical);
+  const operations = [update];
+  if (physical !== null) operations.push(env.DB.prepare(`INSERT INTO event_physical_sales(event_id,sold,updated_at)
+    SELECT ?1,?2,?3 WHERE changes()>0 ON CONFLICT(event_id) DO UPDATE SET sold=excluded.sold,updated_at=excluded.updated_at`)
+    .bind(eventId,physical,Date.now()));
+  const [result] = await env.DB.batch(operations);
+  if (!result.meta?.changes) return json({ error:'capacity_below', message:'A lotação não chega para os físicos vendidos, digitais confirmados, reservas activas e VIP. Nenhum valor foi alterado.' },409);
   return json({ ok: true, occupancy: await occupancy(env, eventId) });
 }
 
@@ -819,18 +815,7 @@ async function reactivateOrder(env, orderId) {
   const deadline = now + hours * 3600 * 1000;
   const totalQty = items.reduce((sum, row) => sum + Number(row.qty), 0);
 
-  const cap = await env.DB.prepare(
-    `SELECT CASE WHEN venue_capacity > 0 THEN venue_capacity
-                 ELSE (SELECT COALESCE(SUM(qty),0) FROM lots WHERE event_id = ?1) END AS cap
-     FROM events WHERE id = ?1`
-  ).bind(ev.id).first();
-  const used = await env.DB.prepare(
-    `SELECT COALESCE(SUM(oi.qty),0) AS n FROM order_items oi JOIN orders o ON o.id = oi.order_id
-      WHERE o.event_id = ?1 AND o.status IN ('pending','review','confirmed')
-        AND (o.status = 'confirmed' OR o.deadline > ?2)`
-  ).bind(ev.id, now).first();
-  const vip = await env.DB.prepare(`SELECT COUNT(*) AS n FROM credentials WHERE event_id = ?1`).bind(ev.id).first();
-  const livres = num(cap?.cap) - num(used?.n) - num(vip?.n);
+  const { free: livres } = await occupancy(env, ev.id, now);
   if (livres < totalQty) {
     return json({ error: 'sold_out', message: `Não há lugares suficientes: a reserva precisa de ${totalQty} e restam ${Math.max(0, livres)}.` }, 409);
   }
@@ -849,12 +834,17 @@ async function reactivateOrder(env, orderId) {
   }
 
   const results = await env.DB.batch([
-    env.DB.prepare(`UPDATE orders SET status='pending', deadline=?2, message_status=NULL WHERE id=?1 AND status='expired'`)
-      .bind(orderId, deadline),
-    env.DB.prepare(`INSERT INTO order_log (order_id, ts, text) VALUES (?1, ?2, ?3)`)
+    env.DB.prepare(`UPDATE orders SET status='pending', deadline=?2, message_status=NULL WHERE id=?1 AND status='expired'
+      AND ${remainingSql('?3','?4')}>=?5
+      AND NOT EXISTS (SELECT 1 FROM order_items wanted LEFT JOIN lots l ON l.id=wanted.lot_id AND l.event_id=?3
+        WHERE wanted.order_id=?1 GROUP BY wanted.lot_id HAVING l.id IS NULL OR SUM(wanted.qty) > l.qty -
+        (SELECT COALESCE(SUM(i.qty),0) FROM order_items i JOIN orders active ON active.id=i.order_id
+         WHERE i.lot_id=wanted.lot_id AND (active.status='confirmed' OR (active.status IN ('pending','review') AND active.deadline>?4))))`)
+      .bind(orderId, deadline, ev.id, now, totalQty),
+    env.DB.prepare(`INSERT INTO order_log (order_id, ts, text) SELECT ?1, ?2, ?3 WHERE changes()>0`)
       .bind(orderId, now, `Reserva reativada pela equipa. Novo prazo de ${hours} horas; lugares voltaram a ser ocupados.`)
   ]);
-  if (!(results[0]?.meta?.changes ?? 0)) return json({ error: 'state', message: 'A reserva já não está cancelada.' }, 409);
+  if (!(results[0]?.meta?.changes ?? 0)) return json({ error: 'state', message: 'O estado da reserva mudou ou já não há lugares suficientes.' }, 409);
   return json({ ok: true, deadline });
 }
 
@@ -888,10 +878,11 @@ async function createCredential(request, env, user) {
   if (occ.free < 1) return json({ error: 'full', message: 'Lotação esgotada. Não é possível credenciar mais convidados.', occupancy: occ }, 409);
 
   const credentialId = id('VIP');
-  await env.DB.prepare(
+  const inserted = await env.DB.prepare(
     `INSERT INTO credentials (id, event_id, name, origin, invited_by, operator, phone, ticket_link, notes, created_at, created_by)
-     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)`
+     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11 WHERE ${remainingSql('?2','?10')}>=1`
   ).bind(credentialId, eventId, name, origin, invitedBy, user.name, phone, ticketLink, notes, Date.now(), user.id).run();
+  if (!inserted.meta?.changes) return json({ error:'full', message:'Já não há lugares livres para este convidado.' },409);
   return json({ ok: true, id: credentialId, occupancy: await occupancy(env, eventId) }, 201);
 }
 
@@ -912,6 +903,8 @@ export async function api(request, env) {
     ensureReview: ensureInviteReview,
     verify: (order, index, sig) => validInviteSignature(order, `${INVITE_SCOPE}:scan:${index}`, sig)
   });
+
+  await ensureSalesChannels(env);
 
   if (path === '/api/diag/asset' && method === 'GET') {
     const marca = 'diag-' + Math.random().toString(36).slice(2, 10);
@@ -1007,13 +1000,14 @@ export async function api(request, env) {
     const events = await env.DB.prepare(`SELECT COUNT(*) AS n FROM events`).first();
     const sold = await env.DB.prepare(
       `SELECT COALESCE(SUM(oi.qty),0) AS n FROM order_items oi JOIN orders o ON o.id = oi.order_id
-       WHERE o.status IN ('pending','review','confirmed') AND (o.status='confirmed' OR o.deadline > ?1)`
-    ).bind(Date.now()).first();
+       WHERE o.status='confirmed'`
+    ).first();
+    const physical = await env.DB.prepare(`SELECT COALESCE(SUM(sold),0) AS n FROM event_physical_sales`).first();
     const active = await env.DB.prepare(
       `SELECT COUNT(*) AS n FROM orders WHERE status IN ('pending','review') AND deadline > ?1`
     ).bind(Date.now()).first();
     const revenue = await env.DB.prepare(`SELECT COALESCE(SUM(total),0) AS s FROM orders WHERE status='confirmed'`).first();
-    return json({ events: num(events?.n), sold: num(sold?.n), active: num(active?.n), revenue: num(revenue?.s) });
+    return json({ events: num(events?.n), sold: num(sold?.n)+num(physical?.n), digital:num(sold?.n), physical:num(physical?.n), active: num(active?.n), revenue: num(revenue?.s) });
   }
 
   if (path === '/api/team/events' && method === 'GET') return listEvents(env);

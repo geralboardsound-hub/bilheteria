@@ -207,10 +207,11 @@ async function eventsView() {
         <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap">
           <span class="nm">${esc(ev.name)}</span>
           <span class="pill ${pub ? 'ok' : 'wait'}">${pub ? 'Publicado' : 'Rascunho'}</span>
-          ${pub ? `<span class="pill blue">${ev.occupancy.commercial}/${ev.occupancy.limit} lugares</span>` : ''}
+          <span class="pill blue">${ev.occupancy.total}/${ev.occupancy.limit} lugares ocupados</span>
           ${ev.occupancy.vip ? `<span class="pill">${ev.occupancy.vip} VIP</span>` : ''}
         </div>
         <div class="mt">${d ? `${dayNum(d)} ${monthShort(d)} · ${esc(ev.time || '')}` : 'Data por definir'} · ${esc(ev.venue || 'Local por definir')}</div>
+        <div class="mt">${ev.occupancy.physical} físicos vendidos · ${ev.occupancy.digital} digitais confirmados · ${ev.occupancy.reserved} em reserva</div>
         <div class="mt" style="margin-top:3px">/e/${esc(ev.slug)}</div>
       </div>
       <div class="acts">
@@ -231,9 +232,9 @@ async function eventsView() {
       <a class="btn btn-p" href="/equipa/novo">+ Criar evento</a></div>
     <div class="kpis">
       <div class="kpi"><span class="k">Eventos</span><span class="v">${o.events}</span></div>
-      <div class="kpi"><span class="k">Lugares vendidos</span><span class="v">${o.sold}<small>de ${seats}</small></span></div>
+      <div class="kpi"><span class="k">Ingressos vendidos</span><span class="v">${o.sold}<small>de ${seats} lugares</small></span><span class="k">${o.physical || 0} físicos · ${o.digital || 0} digitais</span></div>
       <div class="kpi"><span class="k">Reservas ativas</span><span class="v">${o.active}</span></div>
-      <div class="kpi"><span class="k">Receita confirmada</span><span class="v" style="font-size:21px">${money(o.revenue)}</span></div>
+      <div class="kpi"><span class="k">Receita digital confirmada</span><span class="v" style="font-size:21px">${money(o.revenue)}</span></div>
     </div>
     ${body}
     <div class="note" style="margin-top:22px">Os dados vivem na base de dados do servidor: o mesmo link abre em qualquer dispositivo. Três acessos distintos: consola (equipa), página de vendas (pública) e link do cliente (uma reserva).</div>`);
@@ -376,7 +377,8 @@ function editorView() {
     </div>`).join('')}</div>
     <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap">
       <button type="button" class="linkish" data-action="add-lot">+ Adicionar lote</button>
-      <span class="capacity">Capacidade total: ${d.lots.reduce((s, l) => s + num(l.qty), 0)} lugares</span></div>`;
+      <span class="capacity">Limite dos lotes digitais: ${d.lots.reduce((s, l) => s + num(l.qty), 0)} lugares</span></div>
+    <p class="tsub">A lotação geral e os físicos vendidos são geridos na página do evento, em Lotação e vendas.</p>`;
 
   const accents = [['#FFC400', 'AMARELO'], ['#FF3B2F', 'VERMELHO'], ['#17B26A', 'VERDE'], ['#2F55FF', 'AZUL'], ['#FF6FB1', 'ROSA']];
   const covers = [['poster', 'Cartaz inteiro', 'Imagem domina o topo'], ['band', 'Cartaz + faixa', 'Imagem recortada, cor por baixo'], ['type', 'Só tipografia', 'Sem imagem, título grande']];
@@ -640,23 +642,27 @@ async function eventActivityView(eventId) {
     <a href="/equipa/eventos" style="color:#A9C0FF">← Eventos</a>
     <div class="thead" style="margin-top:16px"><div><div class="eyebrow">Gestão do evento</div>
       <h1 class="t">${esc(ev.name)}</h1>
-      <p class="tlead">Reservas comerciais e convidados VIP partilham a capacidade do recinto.</p></div>
+      <p class="tlead">Ingressos físicos, digitais e convidados VIP partilham uma única lotação.</p></div>
       <div class="rowbtns"><a class="btn btn-g" href="/equipa/editar/${ev.id}">Editar evento</a>
         ${ev.status === 'published' ? `<a class="btn btn-g" href="/e/${ev.slug}" target="_blank" rel="noopener">Ver página</a>` : ''}
         <button class="btn btn-p" data-action="toggle-vip">+ Credenciamento VIP</button></div></div>
     <div class="kpis">
-      <div class="kpi"><span class="k">Lugares comerciais ocupados</span><span class="v">${occ.commercial}</span></div>
-      <div class="kpi"><span class="k">Convidados VIP</span><span class="v">${occ.vip}</span></div>
-      <div class="kpi"><span class="k">Ocupação total / limite</span><span class="v">${occ.total} / ${occ.limit}</span></div>
+      <div class="kpi"><span class="k">Físicos vendidos</span><span class="v">${occ.physical}</span></div>
+      <div class="kpi"><span class="k">Digitais confirmados</span><span class="v">${occ.digital}</span></div>
+      <div class="kpi"><span class="k">Total vendido</span><span class="v">${occ.sold}</span></div>
       <div class="kpi"><span class="k">Lugares livres</span><span class="v">${occ.free}</span></div>
     </div>
-    <div class="tcard" style="margin-bottom:20px"><h2>Lotação conjunta</h2>
-      <p style="color:#A9B6C7;margin:10px 0">${occ.commercial} lugares comerciais + ${occ.vip} convidados VIP = ${occ.total} pessoas. Reservas expiradas não contam. Cada credenciamento vale um lugar.</p>
+    <div class="tcard" style="margin-bottom:20px"><h2>Lotação e vendas</h2>
+      <p style="color:#A9B6C7;margin:10px 0"><strong>${occ.total} / ${occ.limit} lugares ocupados</strong>: ${occ.sold} vendidos, ${occ.reserved} em reservas digitais activas e ${occ.vip} VIP. As reservas por pagar ocupam lugar, mas não contam como vendas.</p>
+      <p class="tsub" style="margin:10px 0">Receita digital confirmada: ${money(data.revenue)}. O valor recebido pelas vendas físicas não está incluído.</p>
       <div style="height:10px;background:#273240;border-radius:6px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${full ? '#EF816E' : '#5B7CFF'}"></div></div>
       <form id="capacityForm" data-event="${ev.id}" style="margin-top:18px;display:flex;gap:12px;align-items:end;flex-wrap:wrap">
         <div><label for="venueCapacity" style="display:block;margin-bottom:6px;color:#DCE4EE">Capacidade do recinto · pessoas</label>
         <input id="venueCapacity" name="venueCapacity" type="number" min="1" step="1" required value="${occ.limit}" style="background:#fff;color:#000;border:1px solid #8794A7;border-radius:7px;padding:12px;width:180px"></div>
-        <button class="btn btn-p">Guardar capacidade</button></form>
+         <div><label for="physicalSold" style="display:block;margin-bottom:6px;color:#DCE4EE">Ingressos físicos já vendidos</label>
+         <input id="physicalSold" name="physicalSold" type="number" min="0" step="1" required value="${occ.physical}" style="background:#fff;color:#000;border:1px solid #8794A7;border-radius:7px;padding:12px;width:180px"></div>
+         <button class="btn btn-p">Guardar lotação e físicos</button></form>
+      <p class="tsub" style="margin-top:10px">Indica o total acumulado de físicos vendidos, não apenas as novas vendas.</p>
       <p style="font-size:12px;color:#A9B6C7;margin-top:10px">${occ.explicit ? 'Capacidade definida pela equipa.' : 'Capacidade física ainda não confirmada. O limite é a soma das quantidades dos lotes comerciais.'}</p>
       ${full ? `<div class="note warn">${occ.total > occ.limit ? 'Ocupação acima do limite. Revê os registos existentes.' : 'Lotação esgotada.'} Novas reservas e credenciamentos estão bloqueados.</div>` : ''}
     </div>
@@ -697,8 +703,8 @@ async function ordersView() {
       <p class="tlead">Confirma o crédito na conta antes de aprovar. O comprovativo sozinho não confirma a compra.</p></div></div>
     <div class="kpis">
       <div class="kpi"><span class="k">Reservas ativas</span><span class="v">${overview.active}</span></div>
-      <div class="kpi"><span class="k">Lugares vendidos</span><span class="v">${overview.sold}</span></div>
-      <div class="kpi"><span class="k">Receita confirmada</span><span class="v" style="font-size:21px">${money(overview.revenue)}</span></div>
+      <div class="kpi"><span class="k">Ingressos vendidos</span><span class="v">${overview.sold}</span><span class="k">${overview.physical || 0} físicos · ${overview.digital || 0} digitais</span></div>
+      <div class="kpi"><span class="k">Receita digital confirmada</span><span class="v" style="font-size:21px">${money(overview.revenue)}</span></div>
     </div>
     <div class="filters">${chips.map(c => `<button data-action="filter" data-f="${c[0]}" class="${ui.orderFilter === c[0] ? 'on' : ''}">${c[1]}</button>`).join('')}</div>
     <div class="tcard" style="padding:0 24px 8px"><div class="tablewrap"><table class="tbl">
@@ -988,7 +994,9 @@ function stepCart(lotId, delta) {
   if (!lot) return;
   const current = cart.get(lotId) || 0;
   let next = current + delta;
-  if (next > lot.available) { toast(`Só restam ${lot.available} lugares neste lote.`); next = lot.available; }
+  const other = Array.from(cart.values()).reduce((sum, qty) => sum + qty, 0) - current;
+  const limit = Math.min(lot.available, Math.max(0, ev.free - other));
+  if (next > limit) { toast(`Só podes seleccionar até ${limit} ingresso(s) neste lote com a disponibilidade actual.`); next = limit; }
   if (next < 0) next = 0;
   cart.set(lotId, next);
   $$('[data-qty]').forEach(el => { if (el.dataset.qty === lotId) el.textContent = next; });
@@ -1019,7 +1027,7 @@ document.addEventListener('input', event => {
     if (lot) {
       lot[t.dataset.lotField] = t.value;
       const cap = $('.capacity');
-      if (cap) cap.textContent = `Capacidade total: ${draft.lots.reduce((s, l) => s + num(l.qty), 0)} lugares`;
+      if (cap) cap.textContent = `Limite dos lotes digitais: ${draft.lots.reduce((s, l) => s + num(l.qty), 0)} lugares`;
       clearTimeout(window.__prev);
       window.__prev = setTimeout(refreshEditorPreview, 160);
     }
@@ -1092,10 +1100,13 @@ document.addEventListener('submit', async event => {
   if (form.id === 'capacityForm') {
     event.preventDefault();
     const evId = form.dataset.event;
+    const button = form.querySelector('button');
+    button.disabled = true;
     try {
-      await api('/api/team/events/' + evId + '/capacity', { method: 'POST', body: { venueCapacity: form.venueCapacity.value } });
-      await eventActivityView(evId); toast('Capacidade atualizada.');
+      await api('/api/team/events/' + encodeURIComponent(evId) + '/capacity', { method: 'POST', body: { venueCapacity: form.venueCapacity.value, physicalSold: form.physicalSold.value } });
+      await eventActivityView(evId); toast('Lotação e vendas físicas actualizadas.');
     } catch (err) { toast(err.message); }
+    finally { button.disabled = false; }
     return;
   }
 

@@ -48,7 +48,39 @@ export function json(data, status = 200, extra = {}) {
 }
 
 /* ---------- lotação ---------- */
+const channelReady = new WeakMap();
+
+export async function ensureSalesChannels(env) {
+  let ready = channelReady.get(env.DB);
+  if (!ready) {
+    ready = env.DB.batch([
+      env.DB.prepare(`CREATE TABLE IF NOT EXISTS event_physical_sales (
+        event_id TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+        sold INTEGER NOT NULL CHECK (sold >= 0), updated_at INTEGER NOT NULL)`),
+      env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_orders_event_inventory ON orders(event_id,status,deadline)`),
+      env.DB.prepare(`INSERT INTO event_physical_sales(event_id,sold,updated_at)
+        SELECT id,110,?1 FROM events WHERE slug='concerto-do-calvario-ao-trono' AND event_date='2026-12-27'
+        ON CONFLICT(event_id) DO NOTHING`).bind(Date.now()),
+      env.DB.prepare(`UPDATE events SET venue_capacity=250 WHERE slug='concerto-do-calvario-ao-trono'
+        AND event_date='2026-12-27' AND COALESCE(venue_capacity,0)=0`)
+    ]).catch(error => { channelReady.delete(env.DB); throw error; });
+    channelReady.set(env.DB, ready);
+  }
+  return ready;
+}
+
+export const digitalOccupiedSql = (event, now) => `(SELECT COALESCE(SUM(oi.qty),0)
+  FROM order_items oi JOIN orders counted ON counted.id=oi.order_id
+  WHERE counted.event_id=${event} AND (counted.status='confirmed'
+  OR (counted.status IN ('pending','review') AND counted.deadline>${now})))`;
+export const vipSql = event => `(SELECT COUNT(*) FROM credentials WHERE event_id=${event})`;
+export const physicalSql = event => `COALESCE((SELECT sold FROM event_physical_sales WHERE event_id=${event}),0)`;
+export const limitSql = event => `(SELECT CASE WHEN venue_capacity>0 THEN venue_capacity
+  ELSE (SELECT COALESCE(SUM(qty),0) FROM lots WHERE event_id=${event}) END FROM events WHERE id=${event})`;
+export const remainingSql = (event, now) => `(${limitSql(event)}-${digitalOccupiedSql(event,now)}-${vipSql(event)}-${physicalSql(event)})`;
+
 export async function capacityOf(env, eventId) {
+  await ensureSalesChannels(env);
   const row = await env.DB.prepare(
     `SELECT e.venue_capacity AS cap,
             (SELECT COALESCE(SUM(qty),0) FROM lots WHERE event_id = e.id) AS lot_total
@@ -62,7 +94,8 @@ export async function capacityOf(env, eventId) {
 export async function occupancy(env, eventId, now = Date.now()) {
   const capped = await capacityOf(env, eventId);
   const sold = await env.DB.prepare(
-    `SELECT COALESCE(SUM(oi.qty),0) AS n
+    `SELECT COALESCE(SUM(oi.qty),0) AS n,
+      COALESCE(SUM(CASE WHEN o.status='confirmed' THEN oi.qty ELSE 0 END),0) AS confirmed
      FROM order_items oi
      JOIN orders o ON o.id = oi.order_id
      WHERE o.event_id = ?1
@@ -74,12 +107,16 @@ export async function occupancy(env, eventId, now = Date.now()) {
   ).bind(eventId).first();
   const commercial = num(sold?.n);
   const guests = num(vip?.n);
+  const physical = num((await env.DB.prepare('SELECT sold FROM event_physical_sales WHERE event_id=?1').bind(eventId).first())?.sold);
+  const digital = num(sold?.confirmed);
+  const total = commercial + guests + physical;
   return {
     commercial,
+    digital, physical, reserved: commercial - digital, sold: digital + physical,
     vip: guests,
-    total: commercial + guests,
+    total,
     limit: capped.limit,
-    free: Math.max(0, capped.limit - commercial - guests),
+    free: Math.max(0, capped.limit - total),
     explicit: capped.explicit
   };
 }
