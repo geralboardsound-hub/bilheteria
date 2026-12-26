@@ -448,4 +448,6 @@ body.public .pub{padding-bottom:132px}
 .dl-preview{margin:10px 0 0;padding:10px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(0,0,0,.16);max-width:420px}
 .dl-preview p{margin:0 0 8px;font-size:13px;opacity:.85}
 .dl-preview img{display:block;width:100%;height:auto;border-radius:8px}
+.dl-preview figure{margin:0 0 12px}
+.dl-preview figcaption{font-size:12px;font-weight:650;margin:6px 0 4px}
 .dl-preview a{display:inline-block;margin-top:8px;font-size:13px}

@@ -44,6 +44,12 @@ export default {
     const response = await env.ASSETS.fetch(request);
     const headers = new Headers(response.headers);
     for (const [key, value] of Object.entries(SECURITY_HEADERS)) headers.set(key, value);
+    if (url.pathname === '/portaria.html') {
+      headers.set('permissions-policy', 'camera=(self), microphone=(), geolocation=()');
+      headers.set('cache-control','no-store');
+      headers.set('referrer-policy','no-referrer');
+      headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    }
     if (url.pathname.startsWith('/r/') || url.pathname.startsWith('/e/') || url.pathname.startsWith('/convites/')) {
       headers.set('cache-control', 'no-store');
       headers.set('referrer-policy', 'no-referrer');

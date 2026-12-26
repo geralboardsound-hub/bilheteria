@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-AO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Portaria · Boardsound</title>
+  <link rel="stylesheet" href="/portaria-v150.css">
+  <script src="/portaria-v150.js" type="module"></script>
+</head>
+<body>
+<main>
+  <header><p class="brand">BOARDSOUND / PORTARIA</p><h1 id="event">Controlo de entradas</h1><p id="access" role="status">A verificar o acesso…</p></header>
+  <div id="panel" hidden>
+    <section class="metrics" aria-label="Contagem de ingressos">
+      <div><b id="inside">—</b><span>Na sala</span></div>
+      <div><b id="entered">—</b><span>Entradas</span></div>
+      <div><b id="waiting">—</b><span>Por validar</span></div>
+    </section>
+    <p class="muted">Só conta ingressos digitais confirmados. Regista as saídas para manter a contagem da sala actualizada. Não inclui credenciais VIP separadas.</p>
+    <section class="card" aria-labelledby="camera-title">
+      <h2 id="camera-title">Ler QR do convite</h2>
+      <p class="muted">Aponta a câmara para um ingresso de cada vez. A leitura regista a entrada.</p>
+      <video id="camera" playsinline muted hidden aria-label="Imagem da câmara"></video>
+      <div class="actions"><button type="button" id="start">Abrir câmara</button><button type="button" id="stop" hidden class="secondary">Fechar câmara</button></div>
+      <p id="result" role="status" aria-live="polite"></p>
+    </section>
+    <section class="card" aria-labelledby="list-title">
+      <h2 id="list-title">Lista digital</h2>
+      <form id="search" role="search" autocomplete="off">
+        <label for="query">Pesquisar por nome ou WhatsApp</label>
+        <input id="query" type="search" maxlength="80" placeholder="Nome ou número do comprador">
+        <div class="actions"><select id="mode" aria-label="Estado do ingresso"><option value="waiting">Por validar</option><option value="entered">Entradas registadas</option><option value="all">Todos</option></select>
+        <button type="submit" class="secondary">Pesquisar / Actualizar</button></div>
+      </form>
+      <p id="listStatus" role="status"></p><div id="orders"></div>
+      <nav class="actions" aria-label="Páginas da lista"><button id="prev" class="secondary" hidden>Voltar</button><button id="more" class="secondary" hidden>Mais reservas</button></nav>
+    </section>
+  </div>
+</main>
+</body>
+</html>

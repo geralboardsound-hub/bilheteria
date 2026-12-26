@@ -246,7 +246,7 @@ let draftTab = 'evento';
 function blankDraft() {
   return {
     id: null, name: '', date: '', time: '20:00', venue: '', city: 'Luanda', description: '',
-    accent: '#FFC400', cover: 'poster', headline: 'Garante o teu lugar', note: 'Portas abrem às 19h00',
+    accent: '#FFC400', cover: 'poster', headline: 'Garante o teu lugar', note: '',
     support: '', bankName: 'BNI', bankHolder: '', bankIban: '', bankAccount: '', proofWhatsapp: '',
     showCountdown: true, showDesc: true, showNote: true,
     flyerAsset: null, flyer: '/cartaz-padrao.jpg', lots: [{ id: 'lot-' + Math.random().toString(36).slice(2, 8), name: 'Regular', price: '5000', qty: '150' }]
@@ -401,7 +401,7 @@ function editorView() {
       <div><b>${c[1]}</b><span>${c[2]}</span></div></button>`).join('')}</div></div>
     <div class="fgrp" style="margin-top:18px">
       <div class="wide">${field('headline', 'Frase de abertura', `<input class="in" id="headline" data-ev="headline" value="${esc(d.headline)}" maxlength="70" placeholder="Garante o teu lugar">`)}</div>
-      <div class="wide">${field('note', 'Nota ao cliente', `<input class="in" id="note" data-ev="note" value="${esc(d.note)}" maxlength="120" placeholder="Portas abrem às 19h00">`)}</div>
+      <div class="wide">${field('note', 'Nota ao cliente', `<input class="in" id="note" data-ev="note" value="${esc(d.note)}" maxlength="120" placeholder="Indica a hora de abertura das portas">`)}</div>
       <div class="wide">${phoneField('support', 'WhatsApp de apoio ao cliente', d.support)}</div>
     </div>
     <div style="margin-top:8px">
@@ -660,6 +660,14 @@ async function eventActivityView(eventId) {
       <p style="font-size:12px;color:#A9B6C7;margin-top:10px">${occ.explicit ? 'Capacidade definida pela equipa.' : 'Capacidade física ainda não confirmada. O limite é a soma das quantidades dos lotes comerciais.'}</p>
       ${full ? `<div class="note warn">${occ.total > occ.limit ? 'Ocupação acima do limite. Revê os registos existentes.' : 'Lotação esgotada.'} Novas reservas e credenciamentos estão bloqueados.</div>` : ''}
     </div>
+    ${session?.role === 'admin' ? `<div class="tcard" style="margin-bottom:20px"><h2>Portaria</h2>
+      <p class="tsub" style="margin:8px 0">Gera um link privado, válido por 48 horas. Quem o tiver pode consultar nomes e contactos e registar entradas neste evento, sem iniciar sessão. Não partilhes com o público.</p>
+      <div class="rowbtns"><button class="btn btn-p" data-action="door-open" data-event="${esc(ev.id)}">Gerar link privado</button>
+      <button class="btn btn-g" data-action="door-close" data-event="${esc(ev.id)}">Revogar link</button></div>
+      <div id="doorShare" hidden style="margin-top:12px"><label for="doorLink">Link da equipa de portaria</label>
+      <input class="in" id="doorLink" type="url" readonly autocomplete="off" style="width:100%;margin:8px 0">
+      <button class="btn btn-g" id="doorCopy" data-action="copy" data-text="">Copiar link</button>
+      <a class="btn btn-g" id="doorGo" target="_blank" rel="noopener noreferrer">Abrir painel</a><p id="doorExpiry" class="tsub"></p></div></div>` : ''}
     ${vipForm}
     <div class="tcard"><h2>Reservas deste evento</h2><div class="tablewrap"><table class="tbl">
       <thead><tr><th>Reserva</th><th>Cliente</th><th>Total</th><th>Estado</th></tr></thead>
@@ -761,7 +769,8 @@ async function orderDetailView(orderId) {
       <div class="tcard" style="text-align:center"><div class="eyebrow">Tempo restante</div>
         <div class="bignum ${o.status === 'confirmed' ? 'ok' : ''}" style="margin:8px 0" ${running ? `data-dl="${o.deadline}"` : ''}>${o.status === 'confirmed' ? 'Concluída' : o.status === 'expired' ? '00:00:00' : '--:--:--'}</div>
         <p class="tsub" style="margin:12px 0 0">Termina em ${fullDateTime(o.deadline)} (hora de Angola).</p>
-        ${running ? `<button class="btn btn-g btn-sm" style="margin-top:12px" data-action="expire" data-order="${o.id}">Cancelar agora</button>` : ''}</div>
+        ${running ? `<button class="btn btn-g btn-sm" style="margin-top:12px" data-action="expire" data-order="${o.id}">Cancelar agora</button>` : ''}
+        ${o.status === 'expired' ? `<button class="btn btn-p btn-sm" style="margin-top:12px" data-action="reactivate" data-order="${o.id}">Reativar reserva</button><p class="tsub" style="margin:8px 0 0">Volta a ocupar os lugares e abre ${12} horas de novo prazo. A lotação é verificada antes.</p>` : ''}</div>
       <div class="tcard"><h2><span class="mono">03</span> WhatsApp do cliente</h2>
         <p class="tsub" style="margin-bottom:10px">A mensagem muda com o estado. O envio é manual.</p>
          ${o.inviteHeld ? '<p class="note warn">O envio da confirmação está indisponível enquanto os convites estiverem suspensos.</p>' : missingPayment ? '<p class="note warn">Esta reserva não tem banco, titular e IBAN completos. Confirma os dados no separador Pagamento do evento antes de enviar instruções. Alterar o evento não muda os dados das reservas já criadas.</p>' : `
@@ -769,7 +778,7 @@ async function orderDetailView(orderId) {
          <button class="btn btn-g btn-sm" style="width:100%;margin-top:9px" data-action="copy" data-text="${esc(waText)}">Copiar mensagem</button>
          ${o.status === 'confirmed' && o.ticketLink ? (o.items.reduce((sum,item)=>sum+item.qty,0) <= 20
            ? `<button type="button" class="btn btn-g btn-sm" style="width:100%;margin-top:9px" data-action="download-invite" data-tickets="${esc('/api/public' + o.ticketLink + '/dados/todos')}">Descarregar imagem para anexar</button>`
-           : `<a class="btn btn-g btn-sm" style="width:100%;margin-top:9px" href="${esc(o.ticketLink)}">Abrir PDFs individuais</a>`) : ''}`}
+            : `<a class="btn btn-g btn-sm" style="width:100%;margin-top:9px" href="${esc(o.ticketLink)}">Abrir imagens individuais</a>`) : ''}`}
         <p style="font-size:11.5px;color:#A9B6C7;margin-top:8px">Abrir o WhatsApp não confirma a entrega.</p></div>
       <div class="tcard"><h2><span class="mono">04</span> Histórico</h2><ul class="timeline">${log}</ul></div>
     </aside></div>`);
@@ -913,6 +922,25 @@ document.addEventListener('click', async event => {
   if (a === 'noop') return;
   if (a === 'download-invite') { await downloadInvite(action); return; }
   if (a === 'copy') { copyText(action.dataset.text); return; }
+  if (a === 'door-open' || a === 'door-close') {
+    const opening = a === 'door-open';
+    if (!confirm(opening ? 'Gerar um link novo? O link anterior deixa de funcionar.' : 'Revogar o link e fechar o acesso à portaria?')) return;
+    const share = $('#doorShare');
+    const buttons = $$('[data-action="door-open"], [data-action="door-close"]');
+    buttons.forEach(button => button.disabled = true);
+    try {
+      const data = await api('/api/team/events/' + encodeURIComponent(action.dataset.event) + '/' + a, { method:'POST' });
+      const link = opening ? new URL(data.path, location.origin).href : '';
+      $('#doorLink').value = link;
+      $('#doorCopy').dataset.text = link;
+      if (opening) $('#doorGo').href = link; else $('#doorGo').removeAttribute('href');
+      $('#doorExpiry').textContent = opening ? 'Expira em ' + fullDateTime(data.expiresAt) + ' (hora de Angola).' : '';
+      share.hidden = !opening;
+      toast(opening ? 'Link privado pronto.' : 'Link revogado. As entradas já registadas foram mantidas.');
+    } catch (err) { toast(err.message); }
+    finally { buttons.forEach(button => button.disabled = false); }
+    return;
+  }
   if (a === 'logout') {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => { });
     session = null; location.href = '/entrar'; return;
@@ -935,6 +963,12 @@ document.addEventListener('click', async event => {
     if (!confirm('Cancelar esta reserva agora e libertar os lugares?')) return;
     try { await api('/api/team/orders/' + action.dataset.order + '/expire', { method: 'POST' }); orderDetailView(action.dataset.order); toast('Reserva cancelada.'); }
     catch (err) { toast(err.message); }
+    return;
+  }
+  if (a === 'reactivate') {
+    if (!confirm('Reativar esta reserva e voltar a ocupar os lugares?')) return;
+    try { await api('/api/team/orders/' + action.dataset.order + '/reactivate', { method: 'POST' }); orderDetailView(action.dataset.order); toast('Reserva reativada.'); }
+    catch (err) { toast(err.message || 'Não foi possível reativar a reserva.'); }
     return;
   }
   if (a === 'copy-bank') {
@@ -1150,34 +1184,44 @@ async function inviteView(orderId, key) {
       </div></article>`;
   })).join('');
   $('#app').innerHTML = `<main class="invite-wrap"><h1>Os teus convites</h1>
-    ${index > 1 && index <= 20 ? `<p><button type="button" data-action="download-invite" data-tickets="${base}/dados/todos">Descarregar todos os convites numa imagem</button></p>` : ''}${cards}</main>`;
+    ${index > 1 && index <= 20 ? `<p><button type="button" data-action="download-invite" data-tickets="${base}/dados/todos">Descarregar imagens separadas</button></p>` : ''}${cards}</main>`;
 }
 
 async function downloadInvite(button) {
   const label = button.textContent;
   button.disabled = true;
-  button.textContent = 'A preparar imagem…';
+  button.textContent = 'A preparar imagens…';
   try {
     const data = await api(button.dataset.tickets);
-    if (!Array.isArray(data.tickets) || !data.tickets.length) throw new Error('Não consegui obter os ingressos. Atualiza a página e tenta novamente.');
-    const { inviteImageBlob } = await import('/convites-imagem-v148.js');
-    const { blob } = await inviteImageBlob(data, location.origin);
-    const name = data.tickets.length > 1 ? `convites-${data.orderId}.png` : `ingresso-${data.orderId}-${data.tickets[0].index}.png`;
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const tickets = Array.isArray(data.tickets) ? data.tickets : [];
+    if (!tickets.length) throw new Error('Não consegui obter os ingressos. Atualiza a página e tenta novamente.');
+    const { buildInviteImage } = await import('/convites-imagem-v149.js');
+    const files = [];
+    for (const ticket of tickets) {
+      const canvas = await buildInviteImage({ ...data, tickets: [ticket] }, location.origin);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Não consegui preparar a imagem neste navegador. Tenta no Chrome ou Safari.');
+      const name = `ingresso-${data.orderId}-${ticket.index}.png`;
+      files.push({ name, index: ticket.index, url: URL.createObjectURL(blob) });
+    }
     const old = button.nextElementSibling;
-    if (old && old.dataset?.downloadPreview) { URL.revokeObjectURL(old.querySelector('img')?.src || ''); old.remove(); }
+    if (old?.dataset?.downloadPreview) { old.querySelectorAll('img').forEach(img => URL.revokeObjectURL(img.src)); old.remove(); }
     const box = document.createElement('div');
     box.dataset.downloadPreview = '1';
     box.className = 'dl-preview';
-    box.innerHTML = `<p>Imagem pronta. Se não descarregou, mantém premido e escolhe <b>Guardar imagem</b>.</p><img src="${url}" alt="Convite ${esc(data.orderId)}"><a href="${url}" download="${esc(name)}">Descarregar de novo</a>`;
+    box.innerHTML = `<p>${files.length > 1 ? `${files.length} imagens prontas, uma por ingresso.` : 'Imagem pronta.'} Se alguma não descarregar, mantém premido a imagem e escolhe <b>Guardar imagem</b>, ou usa a ligação.</p>` +
+      files.map(file => `<figure><img src="${file.url}" alt="Ingresso ${file.index}"><figcaption>Ingresso ${file.index}</figcaption><a href="${file.url}" download="${esc(file.name)}">Descarregar</a></figure>`).join('');
     button.after(box);
-    toast('Imagem do convite pronta.');
+    for (const file of files) {
+      const link = document.createElement('a');
+      link.href = file.url;
+      link.download = file.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (files.length > 1) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    toast(files.length > 1 ? `${files.length} imagens do convite prontas.` : 'Imagem do convite pronta.');
   } catch (err) { toast(err.message || 'Não foi possível preparar a imagem.'); }
   finally { button.disabled = false; button.textContent = label; }
 }

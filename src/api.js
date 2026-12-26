@@ -1,6 +1,7 @@
 /* API da bilheteira: público (vendas e reserva) e equipa (autenticada). */
 
 import qrcode from 'qrcode-generator';
+import { manageDoor, doorRequest } from './door.js';
 import { id, newToken, sha256hex, slugify, num, json, capacityOf, occupancy, expireOrders, orderWithItems, orderIsRunning, rateLimit } from './db.js';
 import { hashPassword, verifyPassword, createSession, currentUser, destroySession, sessionCookie, clearCookie, sameOrigin, clientIp, parseCookies, SESSION_COOKIE } from './auth.js';
 
@@ -23,7 +24,7 @@ const INVITE_SCOPE = 'boardsound:convites:v1';
 const invitePath = async order => `/convites/${order.id}/${await inviteSignature(order, INVITE_SCOPE)}`;
 
 const INVITE_HELD_MESSAGE = 'Convites suspensos temporariamente. Contacta a organização para esclarecer a situação.';
-const APP_VERSION = '1.4.8';
+const APP_VERSION = '1.5.0';
 let inviteReviewReady = false;
 
 async function ensureInviteReview(env) {
@@ -138,6 +139,9 @@ async function soldPerLot(env, eventId, now = Date.now()) {
   return map;
 }
 
+const eventNote = ev => ev.slug === 'concerto-do-calvario-ao-trono' &&
+  /^Portas abrem às 19h(?:00)?\.?$/i.test((ev.note || '').trim()) ? 'Portas abrem às 15h00' : (ev.note || '');
+
 function publicEvent(ev, lots, sold, occ) {
   return {
     slug: ev.slug,
@@ -151,7 +155,7 @@ function publicEvent(ev, lots, sold, occ) {
     accent: ev.accent || '#FFC400',
     cover: ev.cover || 'poster',
     headline: ev.headline || '',
-    note: ev.note || '',
+    note: eventNote(ev),
     support: ev.support_whatsapp || '',
     showCountdown: !!ev.show_countdown,
     showDesc: !!ev.show_desc,
@@ -502,7 +506,7 @@ async function eventDetail(env, eventId) {
       id: ev.id, slug: ev.slug, name: ev.name, date: ev.event_date, time: ev.event_time,
       venue: ev.venue, city: ev.city, description: ev.description, status: ev.status,
       flyer: ev.flyer_asset ? `/api/team/assets/${ev.flyer_asset}` : '/cartaz-padrao.jpg',
-      accent: ev.accent, cover: ev.cover, headline: ev.headline, note: ev.note,
+      accent: ev.accent, cover: ev.cover, headline: ev.headline, note: eventNote(ev),
       support: ev.support_whatsapp, bankName: ev.bank_name, bankHolder: ev.bank_holder,
       bankIban: ev.bank_iban, bankAccount: ev.bank_account, proofWhatsapp: ev.proof_whatsapp,
       showCountdown: !!ev.show_countdown, showDesc: !!ev.show_desc, showNote: !!ev.show_note,
@@ -799,6 +803,61 @@ async function forceExpire(env, orderId) {
   return json({ ok: true });
 }
 
+async function reactivateOrder(env, orderId) {
+  const order = await env.DB.prepare(`SELECT * FROM orders WHERE id = ?1`).bind(orderId).first();
+  if (!order) return json({ error: 'not_found', message: 'Reserva não encontrada.' }, 404);
+  if (order.status !== 'expired') return json({ error: 'state', message: 'Só reservas canceladas podem ser reativadas.' }, 409);
+
+  const items = (await env.DB.prepare(`SELECT lot_id, qty, name FROM order_items WHERE order_id = ?1`).bind(orderId).all()).results || [];
+  if (!items.length) return json({ error: 'items', message: 'Esta reserva não tem lotes associados.' }, 409);
+
+  const ev = await env.DB.prepare(`SELECT * FROM events WHERE id = ?1`).bind(order.event_id).first();
+  if (!ev) return json({ error: 'not_found', message: 'O evento desta reserva já não existe.' }, 404);
+
+  const now = Date.now();
+  const hours = Number(env.RESERVATION_HOURS || 12);
+  const deadline = now + hours * 3600 * 1000;
+  const totalQty = items.reduce((sum, row) => sum + Number(row.qty), 0);
+
+  const cap = await env.DB.prepare(
+    `SELECT CASE WHEN venue_capacity > 0 THEN venue_capacity
+                 ELSE (SELECT COALESCE(SUM(qty),0) FROM lots WHERE event_id = ?1) END AS cap
+     FROM events WHERE id = ?1`
+  ).bind(ev.id).first();
+  const used = await env.DB.prepare(
+    `SELECT COALESCE(SUM(oi.qty),0) AS n FROM order_items oi JOIN orders o ON o.id = oi.order_id
+      WHERE o.event_id = ?1 AND o.status IN ('pending','review','confirmed')
+        AND (o.status = 'confirmed' OR o.deadline > ?2)`
+  ).bind(ev.id, now).first();
+  const vip = await env.DB.prepare(`SELECT COUNT(*) AS n FROM credentials WHERE event_id = ?1`).bind(ev.id).first();
+  const livres = num(cap?.cap) - num(used?.n) - num(vip?.n);
+  if (livres < totalQty) {
+    return json({ error: 'sold_out', message: `Não há lugares suficientes: a reserva precisa de ${totalQty} e restam ${Math.max(0, livres)}.` }, 409);
+  }
+
+  for (const row of items) {
+    const lot = await env.DB.prepare(`SELECT qty, name FROM lots WHERE id = ?1`).bind(row.lot_id).first();
+    if (!lot) return json({ error: 'lot', message: `O lote "${row.name}" já não existe neste evento.` }, 409);
+    const sold = await env.DB.prepare(
+      `SELECT COALESCE(SUM(oi.qty),0) AS n FROM order_items oi JOIN orders o ON o.id = oi.order_id
+        WHERE oi.lot_id = ?1 AND o.status IN ('pending','review','confirmed')
+          AND (o.status = 'confirmed' OR o.deadline > ?2)`
+    ).bind(row.lot_id, now).first();
+    if (num(lot.qty) - num(sold?.n) < Number(row.qty)) {
+      return json({ error: 'sold_out', message: `O lote "${lot.name}" já não tem ${row.qty} lugar(es) livre(s).` }, 409);
+    }
+  }
+
+  const results = await env.DB.batch([
+    env.DB.prepare(`UPDATE orders SET status='pending', deadline=?2, message_status=NULL WHERE id=?1 AND status='expired'`)
+      .bind(orderId, deadline),
+    env.DB.prepare(`INSERT INTO order_log (order_id, ts, text) VALUES (?1, ?2, ?3)`)
+      .bind(orderId, now, `Reserva reativada pela equipa. Novo prazo de ${hours} horas; lugares voltaram a ser ocupados.`)
+  ]);
+  if (!(results[0]?.meta?.changes ?? 0)) return json({ error: 'state', message: 'A reserva já não está cancelada.' }, 409);
+  return json({ ok: true, deadline });
+}
+
 /* ---------- credenciamento VIP ---------- */
 async function createCredential(request, env, user) {
   let body;
@@ -847,6 +906,12 @@ export async function api(request, env) {
   if (!sameOrigin(request) && method !== 'GET') {
     return json({ error: 'csrf' }, 403);
   }
+
+  const door = path.match(/^\/api\/portaria\/([\w-]{1,100})\/(list|scan|check-in|exit)$/);
+  if (door && method === 'POST') return doorRequest(request, env, door[1], door[2], {
+    ensureReview: ensureInviteReview,
+    verify: (order, index, sig) => validInviteSignature(order, `${INVITE_SCOPE}:scan:${index}`, sig)
+  });
 
   if (path === '/api/diag/asset' && method === 'GET') {
     const marca = 'diag-' + Math.random().toString(36).slice(2, 10);
@@ -962,6 +1027,10 @@ export async function api(request, env) {
     if (method === 'POST' && !action) return saveEvent(request, env, eventId);
     if (method === 'POST' && action === '/publish') return publishEvent(env, eventId);
     if (method === 'POST' && action === '/capacity') return setCapacity(request, env, eventId);
+    if (method === 'POST' && ['/door-open','/door-close'].includes(action)) {
+      if (user.role !== 'admin') return json({ message:'Só o administrador pode gerir o link da portaria.' },403);
+      return manageDoor(env,eventId,action === '/door-close' ? 'close' : 'open');
+    }
   }
 
   if (path === '/api/team/assets' && method === 'POST') {
@@ -1000,6 +1069,7 @@ export async function api(request, env) {
     if (method === 'POST' && action === '/release-invites') return setInviteHold(request, env, orderId, user, false);
     if (method === 'POST' && action === '/ticket-link') return setTicketLink(request, env, orderId);
     if (method === 'POST' && action === '/expire') return forceExpire(env, orderId);
+    if (method === 'POST' && action === '/reactivate') return reactivateOrder(env, orderId);
   }
 
   if (path === '/api/team/credentials' && method === 'POST') return createCredential(request, env, user);

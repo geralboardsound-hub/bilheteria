@@ -1,0 +1,29 @@
+BOARDSOUND · BILHETEIRA 1.5.0
+
+PUBLICAR
+Extrai este ZIP e carrega os ficheiros nas mesmas pastas na raiz do
+repositório bilheteria. O wrangler.toml não faz parte da actualização.
+O painel cria as suas tabelas automaticamente no primeiro uso.
+
+PORTARIA
+1. Na consola, abre Eventos → escolhe o evento → Portaria.
+2. Como administrador, clica em «Gerar link privado». Abre-o no
+   navegador do telemóvel da portaria e permite o acesso à câmara.
+   O link completo, incluindo a parte depois de #, é necessário.
+   Não partilhes o link com clientes. Expira em 48 horas; gerar
+   outro ou escolher «Revogar link» corta o acesso anterior.
+3. Em «Abrir câmara», aponta para um único QR de cada vez. Só
+   autoriza a entrada se aparecer «Entrada autorizada».
+4. Se necessário, pesquisa pelo nome ou pelo WhatsApp do comprador.
+   Confirma a referência antes de usar «Validar entrada» manualmente.
+5. A entrada sai da lista «Por validar» e fica no histórico
+   «Entradas registadas». Nesse filtro é possível registar uma saída.
+   Uma saída baixa a contagem na sala, mas não volta a activar o QR.
+
+O painel precisa de ligação à Internet. As credenciais VIP separadas
+não entram nestes totais. Antes de abrir as portas, confirma que a
+câmara abre em cada dispositivo. Não valides um ingresso real só
+para testar: cada validação conta como uma entrada.
+
+HORÁRIO DO CONCERTO DO CALVÁRIO AO TRONO
+Portas: 15h00. Início do concerto: 15h30.
